@@ -88,7 +88,7 @@ pre#log{margin:0;padding:14px;border-radius:14px;background:var(--pad);font:13px
   <h2>Log</h2>
   <pre id="log"><span class="empty">Sessions appear here. Copy and paste them into the chat.</span></pre>
   <p class="key">Gaps are sorted into note lengths from your own timing: s = short, L = long, LL = longer, P = pause (a gap 3.5× longer than the next note length, or silence past the setting). HARD = a short contact with a big, flattened fingertip. size a→b→c = contact size at the start, middle and end, a stand-in for pressure. path = direction arrows for longer strokes. x = first note, + = gap right after a slide or hold (that note's own length, left out of the rhythm), ~ = slide, _ = hold, ! = accent (a bigger, harder contact; measured by hit when motion is on). Runs of 4+ short notes are written s×8(0.17s). Times are offsets from the first touch.</p>
-  <p class="key">Slides are named by shape: stroke, flick (fast and short), circle, rub (back and forth), tickle (fast, small back and forth), pinch and spread (two fingers). hit = how hard a touch landed, from the phone's accelerometer, in g above background shake; a tap that lands at 1.2g or more is a thump. Motion only works when this page is opened from its own https link in Safari, ideally with the phone lying on a table. shift = an abrupt jump in intensity between two touches next to each other (gentle → hard, or the reverse), by hit when motion is on, otherwise by contact size. drawn = the closest match to a drawn symbol (heart, circle, check, X, triangle, square, star), with a 0–1 score. Phrase lines sum up each part between pauses. meaning = what you said you meant.</p>
+  <p class="key">Slides are named by shape: stroke, flick (fast and short), circle, rub (back and forth), tickle (fast, small back and forth), pinch and spread (two fingers). hit = how hard a touch landed, from the phone's accelerometer, in g above background shake; a tap that lands at 1.2g or more is a thump. Motion only works when this page is opened from its own https link in Safari, ideally with the phone lying on a table. shift = an abrupt jump in intensity between two touches next to each other (gentle → hard, or the reverse), by hit when motion is on, otherwise by contact size. drawn = the closest match to a drawn symbol (heart, circle, check, X, triangle, square, star), with a 0–1 score. Phrase lines sum up each part between pauses. shapes = each phrase drawn small, so writing can be read letter by letter. meaning = what you said you meant.</p>
 </div>
 
 <script>
@@ -196,7 +196,7 @@ function pathShape(p){
   if(arrows.length<2&&!stops)return'';
   let turns=0;for(let i=1;i<arrows.length;i++){const df=Math.abs(arrows[i]-arrows[i-1]);if(Math.min(df,8-df)>=2)turns++;}
   let sv='';if(sp.length>=3){const m=sp.reduce((a,b)=>a+b,0)/sp.length,cv=Math.sqrt(sp.reduce((a,b)=>a+(b-m)**2,0)/sp.length)/m;sv=` · speed ${cv<0.3?'steady':cv<0.7?'varies':'darting'} (CV ${cv.toFixed(2)})`;}
-  return `\n          path ${arrows.slice(0,24).map(k=>ARR[k]).join('')}${arrows.length>24?'…':''} · ${turns} sharp turn${turns===1?'':'s'}${sv}${stops?` · ${stops} stop${stops>1?'s':''}`:''}`;
+  return `\n          path ${arrows.slice(0,80).map(k=>ARR[k]).join('')}${arrows.length>80?'…':''} · ${turns} sharp turn${turns===1?'':'s'}${sv}${stops?` · ${stops} stop${stops>1?'s':''}`:''}`;
 }
 // back-and-forth count along the busier axis, with 18px hysteresis
 function reversals(pts){
@@ -345,6 +345,97 @@ function shifts(cs,t0){
   return out.length?`shift: ${out.slice(0,3).join(' · ')}${out.length>3?` · +${out.length-3} more`:''}`:null;
 }
 
+// writing: draw each pause-separated phrase as a small grid so the reader can see letter shapes
+function grid(strokes,rows=7,maxW=28,yr){
+  const all=strokes.flat();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const p of all){x0=Math.min(x0,p[1]);y0=Math.min(y0,p[2]);x1=Math.max(x1,p[1]);y1=Math.max(y1,p[2]);}
+  if(yr){y0=yr[0];y1=yr[1];}
+  // height stays about 7 rows; a wide word gets up to 4x as many columns instead of being squashed
+  const sc=(rows-1)/Math.max(y1-y0,(x1-x0)*(rows-1)/(maxW-1),1),W=Math.round((x1-x0)*sc)+1,H=Math.round((y1-y0)*sc)+1;
+  const G=Array.from({length:H},()=>Array(W).fill(' '));
+  const put=(x,y,ch)=>{const c=Math.round((x-x0)*sc),r=Math.round((y-y0)*sc);if(G[r]&&c>=0&&c<W)G[r][c]=ch;};
+  strokes.forEach(st=>{
+    if(st.length===1)put(st[0][1],st[0][2],'.');
+    for(let i=1;i<st.length;i++){const a=st[i-1],b=st[i],n=Math.ceil(Math.hypot(b[1]-a[1],b[2]-a[2])*sc*2)+1;
+      for(let k=0;k<=n;k++)put(a[1]+(b[1]-a[1])*k/n,a[2]+(b[2]-a[2])*k/n,'#');}
+  });
+  strokes.forEach((st,i)=>{if(st.length>1)put(st[0][1],st[0][2],i<9?String(i+1):'*');});
+  return G.map(r=>r.join(''));
+}
+function travel(st){let L=0;for(let i=1;i<st.length;i++)L+=Math.hypot(st[i][1]-st[i-1][1],st[i][2]-st[i-1][2]);return L;}
+function diag(st){const xs=st.map(p=>p[1]),ys=st.map(p=>p[2]);return Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))||1;}
+// long word-like phrases: compare where the ink is in the first and last quarter of the time.
+// It moves along the writing line (level it if slanted), or stays put (letters written on top of each other).
+function writingLine(strokes){
+  const all=strokes.flat();if(all.length<12)return{mode:'letter'};
+  const L=strokes.reduce((a,st)=>a+travel(st),0),xs=all.map(p=>p[1]),ys=all.map(p=>p[2]);
+  const D=Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))||1;
+  if(L<2.5*D)return{mode:'letter'};
+  const q=Math.floor(all.length/4),cen=arr=>[arr.reduce((a,p)=>a+p[1],0)/arr.length,arr.reduce((a,p)=>a+p[2],0)/arr.length];
+  const c1=cen(all.slice(0,q)),c4=cen(all.slice(all.length-q));
+  const dx=c4[0]-c1[0],dy=c4[1]-c1[1];
+  if(Math.hypot(dx,dy)<0.35*D)return{mode:'stacked'};
+  const ang=Math.atan2(dy,dx),deg=Math.round(ang*180/Math.PI);
+  if(Math.abs(deg)<12)return{mode:'line',strokes,deg:0};
+  let mx=0,my=0;all.forEach(p=>{mx+=p[1];my+=p[2];});mx/=all.length;my/=all.length;
+  const c=Math.cos(-ang),sn=Math.sin(-ang);
+  return{mode:'line',deg,strokes:strokes.map(st=>st.map(p=>{const ex=p[1]-mx,ey=p[2]-my;return[p[0],mx+ex*c-ey*sn,my+ex*sn+ey*c];}))};
+}
+
+// cursive: cut a level word where the pen touches down at the baseline, one piece per letter (roughly)
+function letterParts(st){
+  if(st.length<30)return null;
+  const ys=st.map(p=>p[2]),sorted=[...ys].sort((a,b)=>a-b),top=sorted[0],base=sorted[Math.floor(sorted.length*0.85)],Hh=Math.max(base-top,1);
+  const sm=ys.map((y,i)=>(ys[Math.max(0,i-1)]+y+ys[Math.min(ys.length-1,i+1)])/3);
+  const cut=[0];let last=0,trav=0;const cum=[0];
+  for(let i=1;i<st.length;i++)cum.push(cum[i-1]+Math.hypot(st[i][1]-st[i-1][1],st[i][2]-st[i-1][2]));
+  const k=3;
+  for(let i=k;i<st.length-k;i++){
+    let isLow=true;for(let j=i-k;j<=i+k;j++)if(sm[j]>sm[i])isLow=false;
+    if(!isLow||sm[i]<base-0.2*Hh)continue;
+    if(cum[i]-cum[last]<0.9*Hh)continue;
+    if(cum[st.length-1]-cum[i]<0.5*Hh)continue;
+    cut.push(i);last=i;
+  }
+  cut.push(st.length-1);
+  // too many dips: merge the shortest pieces into their neighbours instead of giving up
+  while(cut.length>11){let bi=1,bl=Infinity;for(let j=1;j<cut.length-1;j++){const l=cum[cut[j+1]]-cum[cut[j-1]];if(l<bl){bl=l;bi=j;}}cut.splice(bi,1);}
+  if(cut.length<3)return null;
+  return{parts:cut.slice(0,-1).map((c0,j)=>st.slice(c0,cut[j+1]+1)),yr:[top-0.05*Hh,Math.max(...ys)]};
+}
+function glyphs(cs,an){
+  const groups=[[]];cs.forEach((c,i)=>{if(i>0&&an.labels[i]==='P')groups.push([]);groups[groups.length-1].push(c);});
+  const out=[];let n=0,split=false;const notes=[];
+  for(const g of groups){
+    if(!g.some(c=>describe(c).kind==='stroke'))continue;
+    n++;
+    let strokes=g.flatMap(c=>c.paths.map(p=>p.pts.length?p.pts:[[0,p.sx,p.sy]]));
+    const wl=writingLine(strokes);
+    if(wl.mode==='line'&&wl.deg){strokes=wl.strokes;notes.push(`${n} written on a slant going ${wl.deg<0?'up':'down'}-${Math.abs(wl.deg)>90?'left':'right'} at ${Math.abs(wl.deg)}°, turned level`);}
+    if(wl.mode==='stacked'&&strokes.length===1){
+      const st=strokes[0],L=travel(st),D=diag(st),k=Math.min(8,Math.ceil(L/(1.5*D)));let acc=0,cut=[0];
+      for(let i=1;i<st.length&&cut.length<k;i++){acc+=Math.hypot(st[i][1]-st[i-1][1],st[i][2]-st[i-1][2]);if(acc>=L*cut.length/k)cut.push(i);}
+      cut.push(st.length-1);split=true;
+      const parts=cut.slice(0,-1).map((c0,j)=>st.slice(c0,cut[j+1]+1));
+      const hs=parts.map(p=>{const y=p.map(q=>q[2]);return Math.max(...y)-Math.min(...y);}),hm=Math.max(...hs,1);
+      parts.forEach((p,j)=>out.push({lab:n+'abcdefgh'[j]+(hs[j]/hm>0.7?' tall':hs[j]/hm<0.45?' short':''),g:grid([p])}));
+    }else{
+      out.push({lab:String(n),g:wl.mode==='line'?grid(strokes,11,44):grid(strokes),wide:wl.mode==='line'});
+      const lp=wl.mode==='line'&&strokes.length===1?letterParts(strokes[0]):null;
+      if(lp){split=true;lp.parts.forEach((p,j)=>out.push({lab:n+'abcdefghijkl'[j],g:grid([p],9,14,lp.yr)}));}
+    }
+  }
+  if(!out.length)return'';
+  const rows=[];let line=[],w=0;
+  const flush=()=>{if(!line.length)return;const h=Math.max(...line.map(o=>o.g.length));
+    rows.push('  '+line.map(o=>o.lab.padEnd(Math.max(o.g[0].length,o.lab.length))).join('   ').trimEnd());
+    for(let r=0;r<h;r++)rows.push('  '+line.map(o=>(o.g[r]||'').padEnd(Math.max(o.g[0].length,o.lab.length))).join('   ').trimEnd());
+    rows.push('');line=[];w=0;};
+  for(const o of out){const ow=Math.max(o.g[0].length,o.lab.length)+3;if(w+ow>40||o.wide)flush();line.push(o);w+=ow;if(o.wide)flush();}
+  flush();
+  return `shapes (one per phrase, labelled in order; digits = where each stroke starts${split?'; a b c… = one long stroke shown in parts in order (cut where the pen dips to the baseline, or for stacked writing by distance; tall/short = height compared with the other parts)':''}):${notes.length?'\n  ('+notes.join('; ')+')':''}\n${rows.join('\n').trimEnd()}`;
+}
+
 // ---- drawn symbols: $P point-cloud recogniser (order- and stroke-independent)
 const NP=32;
 function pResample(pts,n){
@@ -422,6 +513,7 @@ function closeSession(){
   const groups=[[]];cs.forEach((c,i)=>{if(i&&an.labels[i]==='P')groups.push([]);groups[groups.length-1].push(c);});
   if(groups.length>1)L.push(`phrases: ${an.phrases.join(' · ')}`);
   groups.forEach((g,k)=>L.push(`phrase ${k+1} (${(g[0].t0-t0).toFixed(1)}–${(g[g.length-1].t1-t0).toFixed(1)}s): ${summarize(g)}`));
+  {const gl=glyphs(cs,an);if(gl)L.push(gl);}
   cs.forEach((c,i)=>{
     const lab=an.labels[i];
     if(lab==='P')L.push(`  — pause ${an.sil[i-1].toFixed(2)}s —`);
