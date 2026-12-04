@@ -80,7 +80,7 @@ pre#log{margin:0;padding:14px;border-radius:14px;background:var(--pad);font:13px
   <h2>Log</h2>
   <pre id="log"><span class="empty">Sessions appear here. Copy and paste them into the chat.</span></pre>
   <p class="key">Gaps are sorted into note lengths from your own timing: s = short, L = long, LL = longer, P = pause (a gap 3.5× longer than the next note length, or silence past the setting). HARD = a short contact with a big, flattened fingertip. size a→b→c = contact size at the start, middle and end, a stand-in for pressure. path = direction arrows for longer strokes. x = first note, + = gap right after a slide or hold (that note's own length, left out of the rhythm), ~ = slide, _ = hold, ! = accent (a bigger, harder contact; measured by hit when motion is on). Runs of 4+ short notes are written s×8(0.17s). Times are offsets from the first touch.</p>
-  <p class="key">Slides are named by shape: stroke, flick (fast and short), circle, rub (back and forth), tickle (fast, small back and forth), pinch and spread (two fingers). hit = how hard a touch landed, from the phone's accelerometer, in g above background shake; a tap that lands at 1.2g or more is a thump. Motion only works when this page is opened from its own https link in Safari, ideally with the phone lying on a table. drawn = the closest match to a drawn symbol (heart, circle, check, X, triangle, square, star), with a 0–1 score. Phrase lines sum up each part between pauses. meaning = what you said you meant.</p>
+  <p class="key">Slides are named by shape: stroke, flick (fast and short), circle, rub (back and forth), tickle (fast, small back and forth), pinch and spread (two fingers). hit = how hard a touch landed, from the phone's accelerometer, in g above background shake; a tap that lands at 1.2g or more is a thump. Motion only works when this page is opened from its own https link in Safari, ideally with the phone lying on a table. shift = an abrupt jump in intensity between two touches next to each other (gentle → hard, or the reverse), by hit when motion is on, otherwise by contact size. drawn = the closest match to a drawn symbol (heart, circle, check, X, triangle, square, star), with a 0–1 score. Phrase lines sum up each part between pauses. meaning = what you said you meant.</p>
 </div>
 
 <script>
@@ -227,7 +227,8 @@ function describe(c){
   const hit=c.hit!=null?` · hit ${c.hit.toFixed(2)}g`:'';
   const z0=zone(c.start),z1=zone(c.end||c.start);
   // movement is judged against contact size: a hard press flattens and skids without being a stroke
-  const still=len<Math.max(12,(r||8)*1.2);
+  // a hard, short hit that skids is still a hit, not a stroke
+  const still=len<Math.max(12,(r||8)*1.2)||(c.hit!=null&&c.hit>=1.2&&dur<0.35&&len<150);
   let kind,name,detail,extra='',dir=null;
   if(still){
     if(dur<0.35){kind='tap';name=c.hit!=null&&c.hit>=1.2?'thump':'tap';detail=(r!=null&&r>=40?'HARD ':'')+z0;}
@@ -308,13 +309,32 @@ function summarize(cs){
   if(sl.length>=2){const a=sl[0].len/sl[0].dur,b=sl[sl.length-1].len/sl[sl.length-1].dur;bits.push(b<a*0.75?'slides slowing':b>a*1.33?'slides speeding up':'steady slides');}
   const dc={};sl.forEach(x=>{if(x.dir&&x.dir!=='wandering')dc[x.dir]=(dc[x.dir]||0)+1;});
   const top=Object.entries(dc).sort((p,q)=>q[1]-p[1])[0];if(top)bits.push(`mostly ${top[0]}`);
-  const rr=d.map(x=>x.r).filter(v=>v!=null);
+  const rr=d.map(x=>x.r).filter(v=>v!=null),hitsOnly=d.filter(x=>x.kind==='tap');
   if(rr.length){const m=med(rr);bits.push(m<24?'light contact':m<40?'medium contact':'big, flat contact');
-    if(rr.length>=3){const a=rr[0],b=rr[rr.length-1];if(b>a*1.3)bits.push('contact growing');else if(b<a*0.77)bits.push('contact shrinking');}}
+    const rt=hitsOnly.length>=3?hitsOnly.map(x=>x.r).filter(v=>v!=null):rr;
+    if(rt.length>=3){const a=rt[0],b=rt[rt.length-1];if(b>a*1.3)bits.push('contact growing');else if(b<a*0.77)bits.push('contact shrinking');}}
   const hh=d.map(x=>x.hit).filter(v=>v!=null);
   if(hh.length){const m=med(hh);bits.push(`${m<0.25?'soft landings':m<0.6?'light impact':m<1.2?'firm impact':'hard impact'} (~${m.toFixed(1)}g)`);
-    if(hh.length>=3){const a=hh[0],b=hh[hh.length-1];if(b>a*1.4)bits.push('hitting harder');else if(b<a*0.7)bits.push('easing off');}}
+    const ht=hitsOnly.map(x=>x.hit).filter(v=>v!=null);
+    if(ht.length>=3){const a=ht[0],b=ht[ht.length-1];if(b>a*1.4)bits.push('hitting harder');else if(b<a*0.7)bits.push('easing off');}}
   return bits.join(' · ');
+}
+
+// ---- abrupt changes in intensity between neighbouring contacts
+function shifts(cs,t0){
+  const d=cs.map(describe),out=[];
+  const lvl=h=>h<0.25?'gentle':h<1.2?'medium':'hard';
+  for(let i=1;i<cs.length;i++){
+    const a=d[i-1],b=d[i],at=(cs[i].t0-t0).toFixed(1);
+    if(a.hit!=null&&b.hit!=null){
+      const lo=Math.max(Math.min(a.hit,b.hit),0.05),hi=Math.max(a.hit,b.hit);
+      if(hi>=1.2&&hi/lo>=3&&lvl(a.hit)!==lvl(b.hit))out.push(`${lvl(a.hit)} → ${lvl(b.hit)} at ${at}s (${a.name} ${a.hit.toFixed(2)}g → ${b.name} ${b.hit.toFixed(2)}g)`);
+    }else if(a.r!=null&&b.r!=null){
+      const lo=Math.min(a.r,b.r),hi=Math.max(a.r,b.r);
+      if(hi/lo>=1.8&&hi-lo>=24)out.push(`${a.r<b.r?'small → big':'big → small'} contact at ${at}s (${a.name} r${a.r.toFixed(0)} → ${b.name} r${b.r.toFixed(0)})`);
+    }
+  }
+  return out.length?`shift: ${out.slice(0,3).join(' · ')}${out.length>3?` · +${out.length-3} more`:''}`:null;
 }
 
 // ---- drawn symbols: $P point-cloud recogniser (order- and stroke-independent)
@@ -388,6 +408,7 @@ function closeSession(){
   }else L.push(`spread: ${spread} (${zones.size} zone${zones.size>1?'s':''})`);
   const accRule=an.hm!=null?'! = accent (hit ≥1.4× median)':'! = accent (≥1.25× median)';
   L.push(`contact: ${an.rv.length?`r ${Math.min(...an.rv).toFixed(0)}–${Math.max(...an.rv).toFixed(0)}, median ${an.rm.toFixed(0)}`:'mouse'}${an.hv.length?` · hit ${Math.min(...an.hv).toFixed(1)}–${Math.max(...an.hv).toFixed(1)}g`:' · hit: motion off'} · ${accRule}`);
+  const sh=shifts(cs,t0);if(sh)L.push(sh);
   const dr=recognise(cs);if(dr)L.push(dr);
   // phrases: split at pauses, one summary line each
   const groups=[[]];cs.forEach((c,i)=>{if(i&&an.labels[i]==='P')groups.push([]);groups[groups.length-1].push(c);});
