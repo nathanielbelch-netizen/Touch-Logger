@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Touch Logger (combined)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet, tactile instrument. IDEA: a drum skin that remembers every touch. PICTURE: the pad itself with glowing, fading trails.
+   COLOUR: warm skin-tone ground, coral trails, ink text; night = deep plum. TYPE: Figtree + JetBrains Mono for the log. LAYOUT: pad on top, meaning, controls, log below. */
+:root{color-scheme:light dark;--bg:light-dark(#f6efe9,#1c1520);--pad:light-dark(#ecdfd4,#2a1f30);--ink:light-dark(#22181c,#f3e9ef);--mute:light-dark(#6e5f64,#b3a2ad);--acc:light-dark(#e0533d,#ff7a63);--line:light-dark(#dccbbf,#3d2f44)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:16px max(4vw,14px);max-width:900px;margin:0 auto}
+button,select,input{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--pad);color:var(--ink);padding:0 14px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:28px;line-height:1.05;margin:0}
+#status{color:var(--mute);font-size:14px}
+#status.on{color:var(--acc);font-weight:600}
+.padwrap{position:relative;height:min(52vh,500px);margin-top:12px;border-radius:22px;background:var(--pad);box-shadow:inset 0 2px 18px rgba(0,0,0,.12);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.padwrap canvas{position:absolute;inset:0;width:100%;height:100%}
+.grid{position:absolute;inset:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);pointer-events:none}
+.grid span{border:1px dashed var(--line);opacity:.5}
+.hint{position:absolute;inset:auto 0 14px;text-align:center;color:var(--mute);font-size:14px;pointer-events:none}
+</style>
+<div class="band">
+  <div class="top"><h1>Touch logger</h1><span id="status">Touch the pad to start</span></div>
+  <div class="padwrap" id="pad">
+    <div class="grid"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <canvas id="cv"></canvas>
+    <div class="hint" id="hint">Stroke, tap, pat, tickle, draw. A session closes after you stop.</div>
+  </div>
+</div>
+
+<style>
+.meaning{padding-top:0;padding-bottom:4px}
+.meaning label{display:block;color:var(--mute);font-size:14px;margin-bottom:6px}
+.mrow{display:flex;gap:8px}
+.mrow input{flex:1;padding:0 12px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.chips button{flex:none;min-height:36px;padding:0 12px;font-size:14px;border-radius:18px}
+</style>
+<div class="band meaning">
+  <label for="mean">What I meant (optional, tagged onto the next session)</label>
+  <div class="mrow"><input id="mean" autocomplete="off" placeholder="e.g. angry, comfort, drumming"><button id="meanClear" aria-label="Clear meaning">×</button></div>
+  <div class="chips" id="chips"></div>
+</div>
+
+<style>
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.ctl label{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.ctl .sp{flex:1}
+#copy{background:var(--acc);color:#fff;border-color:transparent;font-weight:600}
+#motion.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+</style>
+<div class="band ctl">
+  <label>Always a pause if silence ≥ <select id="pauseSel"><option>0.4</option><option selected>0.6</option><option>0.8</option><option>1.0</option><option>1.5</option></select> s</label>
+  <label>End session after <select id="endSel"><option>1.5</option><option selected>2</option><option>3</option><option>4</option></select> s still</label>
+  <span class="sp"></span>
+  <button id="motion">Enable motion</button>
+  <button id="clear">Clear</button>
+  <button id="copy">Copy log</button>
+</div>
+
+<style>
+.logwrap h2{font-size:17px;margin:0 0 8px}
+pre#log{margin:0;padding:14px;border-radius:14px;background:var(--pad);font:13px/1.55 "JetBrains Mono",ui-monospace,monospace;white-space:pre;overflow-x:auto;min-height:120px}
+.empty{color:var(--mute)}
+.key{color:var(--mute);font-size:14px;margin-top:10px}
+</style>
+<div class="band logwrap">
+  <h2>Log</h2>
+  <pre id="log"><span class="empty">Sessions appear here. Copy and paste them into the chat.</span></pre>
+  <p class="key">Gaps are sorted into note lengths from your own timing: s = short, L = long, LL = longer, P = pause (a gap 3.5× longer than the next note length, or silence past the setting). HARD = a short contact with a big, flattened fingertip. size a→b→c = contact size at the start, middle and end, a stand-in for pressure. path = direction arrows for longer strokes. x = first note, + = gap right after a slide or hold (that note's own length, left out of the rhythm), ~ = slide, _ = hold, ! = accent (a bigger, harder contact; measured by hit when motion is on). Runs of 4+ short notes are written s×8(0.17s). Times are offsets from the first touch.</p>
+  <p class="key">Slides are named by shape: stroke, flick (fast and short), circle, rub (back and forth), tickle (fast, small back and forth), pinch and spread (two fingers). hit = how hard a touch landed, from the phone's accelerometer, in g above background shake; a tap that lands at 1.2g or more is a thump. Motion only works when this page is opened from its own https link in Safari, ideally with the phone lying on a table. drawn = the closest match to a drawn symbol (heart, circle, check, X, triangle, square, star), with a 0–1 score. Phrase lines sum up each part between pauses. meaning = what you said you meant.</p>
+</div>
+
+<script>
+{
+const pad=document.getElementById('pad'),cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const logEl=document.getElementById('log'),statusEl=document.getElementById('status'),hint=document.getElementById('hint');
+const pauseSel=document.getElementById('pauseSel'),endSel=document.getElementById('endSel');
+const meanEl=document.getElementById('mean'),chipsEl=document.getElementById('chips'),motionBtn=document.getElementById('motion');
+const ZONES=[['top-left','top','top-right'],['left','center','right'],['bottom-left','bottom','bottom-right']];
+const DIRS=['right','down-right','down','down-left','left','up-left','up','up-right'];
+let sessions=[],session=null,contact=null,endTimer=null;
+const active=new Map();
+try{const s=JSON.parse(localStorage.getItem('tl-set2')||'{}');if(s.p)pauseSel.value=s.p;if(s.e)endSel.value=s.e;}catch(e){}
+const saveSet=()=>{try{localStorage.setItem('tl-set2',JSON.stringify({p:pauseSel.value,e:endSel.value}))}catch(e){}};
+pauseSel.onchange=saveSet;endSel.onchange=saveSet;
+
+// meaning chips
+const CHIPS=['angry','comfort','affection','attention','playful','drumming','drawing','sad','happy'];
+chipsEl.innerHTML=CHIPS.map(c=>`<button type="button" data-c="${c}">${c}</button>`).join('');
+chipsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(b)meanEl.value=b.dataset.c;});
+document.getElementById('meanClear').onclick=()=>{meanEl.value='';};
+
+function resize(){const d=devicePixelRatio||1,r=pad.getBoundingClientRect();cv.width=r.width*d;cv.height=r.height*d;ctx.setTransform(d,0,0,d,0,0);}
+new ResizeObserver(resize).observe(pad);resize();
+
+const now=()=>performance.now()/1000;
+function pos(e){const r=pad.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top,w:r.width,h:r.height};}
+function rad(e){return e.pointerType==='mouse'?null:((e.width||0)+(e.height||0))/4;}
+
+// ---- motion: the accelerometer feels how hard each touch lands
+const motion=[];let motionOn=false,gx=0,gy=0,gz=0;
+function onMotion(e){
+  const t=now();let a;const ac=e.acceleration;
+  if(ac&&ac.x!=null)a=Math.hypot(ac.x,ac.y,ac.z);
+  else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;gx=gx*.9+g.x*.1;gy=gy*.9+g.y*.1;gz=gz*.9+g.z*.1;a=Math.hypot(g.x-gx,g.y-gy,g.z-gz);}
+  motion.push({t,a:a/9.81});
+  while(motion.length&&motion[0].t<t-60)motion.shift();
+  if(!motionOn){motionOn=true;motionBtn.textContent='Motion on';motionBtn.classList.add('on');}
+}
+motionBtn.onclick=async()=>{
+  try{
+    if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
+      const r=await DeviceMotionEvent.requestPermission();if(r!=='granted'){motionBtn.textContent='Motion denied';return;}
+    }
+    window.addEventListener('devicemotion',onMotion);motionBtn.textContent='Waiting…';
+    setTimeout(()=>{if(!motionOn)motionBtn.textContent='No motion here';},2500);
+  }catch(err){motionBtn.textContent='Motion blocked';}
+};
+function hitFor(c){
+  if(!motionOn)return null;
+  const win=motion.filter(m=>m.t>=c.t0-0.04&&m.t<=c.t0+0.16);if(!win.length)return null;
+  const before=motion.filter(m=>m.t>=c.t0-0.7&&m.t<c.t0-0.08).map(m=>m.a);
+  return Math.max(0,Math.max(...win.map(m=>m.a))-(before.length?med(before):0));
+}
+
+pad.addEventListener('pointerdown',e=>{
+  e.preventDefault();pad.setPointerCapture(e.pointerId);
+  clearTimeout(endTimer);hint.style.display='none';
+  const t=now(),p=pos(e);
+  if(!session){session={wall:new Date(),t0:t,contacts:[]};statusEl.textContent='Recording…';statusEl.className='on';}
+  if(!contact)contact={t0:t,fingers:0,rs:[],ps:[],paths:[],start:null,end:null};
+  const tr={x:p.x,y:p.y,sx:p.x,sy:p.y,len:0,w:p.w,h:p.h,pts:[[t,p.x,p.y]]};
+  active.set(e.pointerId,tr);contact.paths.push(tr);
+  contact.fingers=Math.max(contact.fingers,active.size);
+  sample(e);
+  if(!contact.start||active.size>1)contact.start=centroid('s');
+  dot(p.x,p.y,rad(e));
+});
+pad.addEventListener('pointermove',e=>{
+  const tr=active.get(e.pointerId);if(!tr)return;
+  const p=pos(e);const d=Math.hypot(p.x-tr.x,p.y-tr.y);
+  line(tr.x,tr.y,p.x,p.y,rad(e));
+  tr.len+=d;tr.x=p.x;tr.y=p.y;tr.pts.push([now(),p.x,p.y]);sample(e);
+});
+function up(e){
+  const tr=active.get(e.pointerId);if(!tr)return;
+  if(active.size===1)contact.end=centroid('c');
+  active.delete(e.pointerId);
+  if(active.size===0){contact.t1=now();session.contacts.push(contact);contact=null;endTimer=setTimeout(closeSession,parseFloat(endSel.value)*1000);}
+}
+pad.addEventListener('pointerup',up);pad.addEventListener('pointercancel',up);
+pad.addEventListener('contextmenu',e=>e.preventDefault());
+
+function sample(e){const r=rad(e);if(r){contact.rs.push(r);contact.rt=contact.rt||[];contact.rt.push([now(),r]);}if(e.pressure&&e.pressure!==0.5&&e.pressure!==1)contact.ps.push(e.pressure);}
+function centroid(k){let x=0,y=0,n=0,w=1,h=1;for(const t of active.values()){x+=k==='s'?t.sx:t.x;y+=k==='s'?t.sy:t.y;n++;w=t.w;h=t.h;}return{x:x/n,y:y/n,w,h};}
+function zone(p){const c=Math.min(2,Math.floor(p.x/p.w*3)),r=Math.min(2,Math.floor(p.y/p.h*3));return ZONES[Math.max(0,r)][Math.max(0,c)];}
+
+const ARR='→↘↓↙←↖↑↗',dirIdx=(dx,dy)=>((Math.round(Math.atan2(dy,dx)/(Math.PI/4))%8)+8)%8;
+function sizeProfile(c){
+  const rt=c.rt||[];if(rt.length<4)return'';
+  const n=rt.length,th=k=>{const p=rt.slice(Math.floor(k*n/3),Math.max(Math.floor(k*n/3)+1,Math.floor((k+1)*n/3))).map(x=>x[1]);return p.reduce((a,b)=>a+b,0)/p.length;};
+  const a=th(0),b=th(1),z=th(2),mx=Math.max(a,b,z),mn=Math.min(a,b,z);
+  const lab=mx/mn<1.2?'steady':b>a*1.2&&b>z*1.2?'peaks':z>a*1.2?'swells':z<a*0.8?'fades':'wavers';
+  return ` · size ${a.toFixed(0)}→${b.toFixed(0)}→${z.toFixed(0)} ${lab}`;
+}
+function pathShape(p){
+  const pts=p.pts;if(pts.length<4)return'';
+  const step=Math.max(20,0.04*Math.min(p.w,p.h));
+  const arrows=[],sp=[];let ax=pts[0][1],ay=pts[0][2],at=pts[0][0],stops=0;
+  for(let i=1;i<pts.length;i++){
+    if(pts[i][0]-pts[i-1][0]>0.12)stops++;
+    const dx=pts[i][1]-ax,dy=pts[i][2]-ay,d=Math.hypot(dx,dy);
+    if(d>=step){const k=dirIdx(dx,dy);if(arrows[arrows.length-1]!==k)arrows.push(k);sp.push(d/Math.max(pts[i][0]-at,0.005));ax=pts[i][1];ay=pts[i][2];at=pts[i][0];}
+  }
+  if(arrows.length<2&&!stops)return'';
+  let turns=0;for(let i=1;i<arrows.length;i++){const df=Math.abs(arrows[i]-arrows[i-1]);if(Math.min(df,8-df)>=2)turns++;}
+  let sv='';if(sp.length>=3){const m=sp.reduce((a,b)=>a+b,0)/sp.length,cv=Math.sqrt(sp.reduce((a,b)=>a+(b-m)**2,0)/sp.length)/m;sv=` · speed ${cv<0.3?'steady':cv<0.7?'varies':'darting'} (CV ${cv.toFixed(2)})`;}
+  return `\n          path ${arrows.slice(0,24).map(k=>ARR[k]).join('')}${arrows.length>24?'…':''} · ${turns} sharp turn${turns===1?'':'s'}${sv}${stops?` · ${stops} stop${stops>1?'s':''}`:''}`;
+}
+// back-and-forth count along the busier axis, with 18px hysteresis
+function reversals(pts){
+  const rev=k=>{let dir=0,ext=pts[0][k],n=0;const o=pts[0][k];
+    for(const q of pts){const v=q[k];
+      if(dir===0){if(v-o>18){dir=1;ext=v}else if(v-o<-18){dir=-1;ext=v}}
+      else if(dir===1){if(v>ext)ext=v;else if(ext-v>18){n++;dir=-1;ext=v}}
+      else{if(v<ext)ext=v;else if(v-ext>18){n++;dir=1;ext=v}}}
+    return n;};
+  return Math.max(rev(1),rev(2));
+}
+// total turning in radians over 10px anchors
+function turning(pts){
+  const an=[pts[0]];for(const q of pts){const l=an[an.length-1];if(Math.hypot(q[1]-l[1],q[2]-l[2])>=10)an.push(q);}
+  let t=0,sharp=0;for(let i=2;i<an.length;i++){const a1=Math.atan2(an[i-1][2]-an[i-2][2],an[i-1][1]-an[i-2][1]),a2=Math.atan2(an[i][2]-an[i-1][2],an[i][1]-an[i-1][1]);let d=a2-a1;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;t+=d;if(Math.abs(d)>2.1)sharp++;}
+  return{turn:Math.abs(t),sharp};
+}
+function slideName(c,main,len,dur){
+  if(c.fingers>=2&&c.paths.length>=2){
+    const a=c.paths[0],b=c.paths[1],d0=Math.hypot(a.sx-b.sx,a.sy-b.sy),d1=Math.hypot(a.x-b.x,a.y-b.y);
+    if(d0>20){if(d1/d0>1.35)return'spread';if(d1/d0<0.7)return'pinch';}
+  }
+  const sp=len/Math.max(dur,0.01),{turn:tn,sharp}=turning(main.pts),rv=reversals(main.pts);
+  // circling turns smoothly the same way; rubbing doubles back with sharp reversals
+  if(tn>Math.PI*1.6&&len>90&&sharp<Math.max(2,rv/2))return'circle';
+  if(rv>=2)return sp>500&&len<260?'tickle':'rub';
+  if(sp>800&&dur<0.3)return'flick';
+  return'stroke';
+}
+function describe(c){
+  const dur=c.t1-c.t0,main=c.paths.reduce((a,b)=>b.len>a.len?b:a),len=main.len;
+  const r=c.rs.length?med(c.rs):null;
+  const shape=r==null?'mouse':r<12?'tip':r<20?'pad':'flat';
+  const pr=c.ps.length?' p'+(c.ps.reduce((a,b)=>a+b,0)/c.ps.length).toFixed(2):'';
+  const cz=r==null?shape:`${shape} r${r.toFixed(0)}`;
+  const hit=c.hit!=null?` · hit ${c.hit.toFixed(2)}g`:'';
+  const z0=zone(c.start),z1=zone(c.end||c.start);
+  // movement is judged against contact size: a hard press flattens and skids without being a stroke
+  const still=len<Math.max(12,(r||8)*1.2);
+  let kind,name,detail,extra='',dir=null;
+  if(still){
+    if(dur<0.35){kind='tap';name=c.hit!=null&&c.hit>=1.2?'thump':'tap';detail=(r!=null&&r>=40?'HARD ':'')+z0;}
+    else{kind='hold';name='hold';detail=z0;}
+  }else{
+    const sp=len/Math.max(dur,0.01),speed=sp<250?'slow':sp<800?'moderate':'fast';
+    const dx=(c.end||c.start).x-c.start.x,dy=(c.end||c.start).y-c.start.y;
+    dir=Math.hypot(dx,dy)<Math.max(12,len*0.25)?'wandering':DIRS[dirIdx(dx,dy)];
+    kind='stroke';name=slideName(c,main,len,dur);
+    const loops=name==='circle'?turning(main.pts).turn/(2*Math.PI):0;
+    detail=`${speed} ${dir} ${z0===z1?z0:z0+'→'+z1} (travel ${Math.round(len)}px${loops?`, ${loops.toFixed(1)} loops`:''})`;
+    if(dur>=0.6)extra=pathShape(main);
+  }
+  return{kind,name,len,dur,r,dir,hit:c.hit,txt:`${name.padEnd(6)} ${c.fingers}f  ${detail}  ${dur.toFixed(2)}s  ${cz}${pr}${hit}${sizeProfile(c)}${extra}`};
+}
+
+const med=a=>{const s=[...a].sort((x,y)=>x-y),n=s.length;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2;};
+function analyze(cs,P){
+  const on=cs.map(c=>c.t0),ioi=[],sil=[];
+  for(let i=1;i<cs.length;i++){ioi.push(on[i]-on[i-1]);sil.push(cs[i].t0-cs[i-1].t1);}
+  const kind=cs.map(c=>describe(c).kind),sus=kind.map(k=>k!=='tap');
+  const rs=cs.map(c=>c.rs.length?med(c.rs):null),rv=rs.filter(x=>x!=null),rm=rv.length?med(rv):null;
+  const hs=cs.map(c=>c.hit),hv=hs.filter(x=>x!=null),hm=hv.length?med(hv):null;
+  const acc=hm!=null?hs.map(h=>h!=null&&h>=Math.max(0.6,hm*1.4)):rs.map(r=>r!=null&&rm!=null&&r>=rm*1.25);
+  const out={labels:['x'],acc,rm,rv,hm,hv,kind,pauses:0,phrases:[1],classes:[],structured:false,cv:null,ioi,sil};
+  if(!ioi.length)return out;
+  // a gap that starts with a slide or hold is that note's own length, not a rhythm gap
+  const use=ioi.filter((v,i)=>!sus[i]);
+  let meds=[],names=[],cl=[];
+  if(use.length){
+    const so=[...use].sort((x,y)=>x-y);cl=[[so[0]]];
+    for(let i=1;i<so.length;i++){if(so[i]/so[i-1]>1.3)cl.push([]);cl[cl.length-1].push(so[i]);}
+    meds=cl.map(med);let inPause=false;
+    meds.forEach((m,k)=>{if(k>0&&(inPause||m/meds[k-1]>=3.5))inPause=true;names.push(inPause?'P':['s','L','LL'][k]||('L'+k));});
+    out.classes=meds.map((m,k)=>({name:names[k],m,n:cl[k].length}));
+  }
+  const cls=v=>{for(let k=0;k<cl.length;k++)if(v<=cl[k][cl[k].length-1])return k;return cl.length-1;};
+  let fit=0;
+  ioi.forEach((v,i)=>{
+    let n;
+    if(sus[i])n=sil[i]>=P?'P':'+';
+    else{const k=cls(v);n=names[k];if(sil[i]>=P)n='P';if(Math.abs(v/meds[k]-1)<=0.3)fit++;}
+    if(n==='P'){out.pauses++;out.phrases.push(1);}else out.phrases[out.phrases.length-1]++;
+    out.labels.push(n);
+  });
+  const notes=names.filter(n=>n!=='P').length;
+  out.structured=use.length>=3&&notes<=3&&fit/use.length>=0.75;
+  if(ioi.length>=2){const m=ioi.reduce((a,b)=>a+b,0)/ioi.length;out.cv=Math.sqrt(ioi.reduce((a,b)=>a+(b-m)**2,0)/ioi.length)/m;}
+  if(!out.structured&&ioi.length>=3&&out.cv<0.15){out.structured=true;out.steady=med(ioi);}
+  return out;
+}
+const mark=k=>k==='stroke'?'~':k==='hold'?'_':'';
+function pattern(an){
+  // label of the gap before each note; + = right after a slide/hold; ~ = slide, _ = hold, ! = accent
+  const tk=an.labels.map((l,i)=>({l,a:an.acc[i],m:mark(an.kind[i]),g:i?an.ioi[i-1]:0}));
+  const parts=[];let i=0;
+  while(i<tk.length){
+    const t=tk[i];
+    if(t.l==='P'){parts.push('|');parts.push('x'+t.m+(t.a?'!':''));i++;continue;}
+    if(t.l==='s'&&!t.m){let j=i;while(j<tk.length&&tk[j].l==='s'&&!tk[j].m)j++;
+      if(j-i>=4){const run=tk.slice(i,j),g=med(run.map(r=>r.g)),na=run.filter(r=>r.a).length;
+        parts.push(`s×${j-i}(${g.toFixed(2)}s${na?`, ${na}!`:''})`);i=j;continue;}}
+    parts.push(t.l+t.m+(t.a?'!':''));i++;
+  }
+  return parts.join(' ');
+}
+
+// ---- one-line summary of a phrase
+const PLURAL={pinch:'pinches',flick:'flicks'};
+function summarize(cs){
+  const d=cs.map(describe),cnt={};
+  d.forEach(x=>cnt[x.name]=(cnt[x.name]||0)+1);
+  const bits=[Object.entries(cnt).map(([k,v])=>v===1?`1 ${k}`:`${v} ${PLURAL[k]||k+'s'}`).join(' + ')];
+  const tp=cs.filter((c,i)=>d[i].kind==='tap');
+  if(tp.length>=3){const iv=[];for(let i=1;i<tp.length;i++)iv.push(tp[i].t0-tp[i-1].t0);const h=iv.length>>1;
+    if(h){const a=iv.slice(0,h).reduce((x,y)=>x+y,0)/h,b=iv.slice(-h).reduce((x,y)=>x+y,0)/h;bits.push(b<a*0.75?'speeding up':b>a*1.33?'slowing down':'even tempo');}}
+  const sl=d.filter(x=>x.kind==='stroke');
+  if(sl.length>=2){const a=sl[0].len/sl[0].dur,b=sl[sl.length-1].len/sl[sl.length-1].dur;bits.push(b<a*0.75?'slides slowing':b>a*1.33?'slides speeding up':'steady slides');}
+  const dc={};sl.forEach(x=>{if(x.dir&&x.dir!=='wandering')dc[x.dir]=(dc[x.dir]||0)+1;});
+  const top=Object.entries(dc).sort((p,q)=>q[1]-p[1])[0];if(top)bits.push(`mostly ${top[0]}`);
+  const rr=d.map(x=>x.r).filter(v=>v!=null);
+  if(rr.length){const m=med(rr);bits.push(m<24?'light contact':m<40?'medium contact':'big, flat contact');
+    if(rr.length>=3){const a=rr[0],b=rr[rr.length-1];if(b>a*1.3)bits.push('contact growing');else if(b<a*0.77)bits.push('contact shrinking');}}
+  const hh=d.map(x=>x.hit).filter(v=>v!=null);
+  if(hh.length){const m=med(hh);bits.push(`${m<0.25?'soft landings':m<0.6?'light impact':m<1.2?'firm impact':'hard impact'} (~${m.toFixed(1)}g)`);
+    if(hh.length>=3){const a=hh[0],b=hh[hh.length-1];if(b>a*1.4)bits.push('hitting harder');else if(b<a*0.7)bits.push('easing off');}}
+  return bits.join(' · ');
+}
+
+// ---- drawn symbols: $P point-cloud recogniser (order- and stroke-independent)
+const NP=32;
+function pResample(pts,n){
+  let I=0;for(let i=1;i<pts.length;i++)if(pts[i].id===pts[i-1].id)I+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);
+  I/=(n-1);if(!I)return null;
+  let D=0;const P=pts.map(p=>({...p})),out=[{...P[0]}];
+  for(let i=1;i<P.length;i++){
+    if(P[i].id!==P[i-1].id)continue;
+    const d=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);
+    if(d>0&&D+d>=I){const q={x:P[i-1].x+((I-D)/d)*(P[i].x-P[i-1].x),y:P[i-1].y+((I-D)/d)*(P[i].y-P[i-1].y),id:P[i].id};out.push(q);P.splice(i,0,q);D=0;}
+    else D+=d;
+  }
+  while(out.length<n)out.push({...P[P.length-1]});
+  return out.slice(0,n);
+}
+function pNorm(strokes){
+  const pts=[];strokes.forEach((s,id)=>s.forEach(([x,y])=>pts.push({x,y,id})));
+  const r=pResample(pts,NP);if(!r)return null;
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const p of r){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
+  const s=Math.max(x1-x0,y1-y0)||1;let cx=0,cy=0;
+  const q=r.map(p=>({x:(p.x-x0)/s,y:(p.y-y0)/s}));q.forEach(p=>{cx+=p.x;cy+=p.y;});cx/=NP;cy/=NP;
+  return q.map(p=>({x:p.x-cx,y:p.y-cy}));
+}
+function cloudDist(a,b,start){const n=a.length,used=new Array(n).fill(false);let sum=0,i=start;
+  do{let mn=Infinity,ix=0;for(let j=0;j<n;j++)if(!used[j]){const d=Math.hypot(a[i].x-b[j].x,a[i].y-b[j].y);if(d<mn){mn=d;ix=j;}}
+    used[ix]=true;sum+=(1-((i-start+n)%n)/n)*mn;i=(i+1)%n;}while(i!==start);return sum;}
+function greedy(a,b){const st=Math.floor(Math.sqrt(NP));let m=Infinity;for(let i=0;i<NP;i+=st)m=Math.min(m,cloudDist(a,b,i),cloudDist(b,a,i));return m;}
+const curve=(f,a,b,n=48)=>Array.from({length:n+1},(_,i)=>f(a+(b-a)*i/n));
+const heartF=t=>[16*Math.sin(t)**3,-(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))];
+const star=Array.from({length:6},(_,k)=>{const a=-Math.PI/2+k*4*Math.PI/5;return[Math.cos(a),Math.sin(a)];});
+const TEMPLATES=[
+  ['circle',[curve(t=>[Math.cos(t),Math.sin(t)],0,2*Math.PI)]],
+  ['heart',[curve(heartF,0,-Math.PI),curve(heartF,0,Math.PI)]],
+  ['heart',[curve(heartF,0,2*Math.PI)]],
+  ['check',[[[0,0.6],[0.35,1],[1,0]]]],
+  ['X',[[[0,0],[1,1]],[[1,0],[0,1]]]],
+  ['triangle',[[[0.5,0],[1,1],[0,1],[0.5,0]]]],
+  ['square',[[[0,0],[1,0],[1,1],[0,1],[0,0]]]],
+  ['star',[star]]
+].map(([n,s])=>({n,c:pNorm(s)}));
+function recognise(cs){
+  const strokes=[];let travel=0;
+  for(const c of cs)if(describe(c).kind==='stroke')for(const p of c.paths)if(p.pts.length>=3){strokes.push(p.pts.map(q=>[q[1],q[2]]));travel+=p.len;}
+  if(!strokes.length||travel<200)return null;
+  const me=pNorm(strokes);if(!me)return null;
+  const best={};for(const t of TEMPLATES){const sc=Math.max(0,(2-greedy(me,t.c))/2);if(!(t.n in best)||sc>best[t.n])best[t.n]=sc;}
+  const r=Object.entries(best).sort((a,b)=>b[1]-a[1]);
+  if(r[0][1]<0.3)return null;
+  return r[0][1]>=0.6?`drawn: ${r[0][0]} (${r[0][1].toFixed(2)}) · next ${r[1][0]} (${r[1][1].toFixed(2)})`:`drawn: no clear symbol (closest ${r[0][0]} ${r[0][1].toFixed(2)})`;
+}
+
+function closeSession(){
+  const s=session;session=null;statusEl.textContent='Session logged. Touch to start another';statusEl.className='';
+  if(!s||!s.contacts.length)return;
+  const cs=s.contacts;for(const c of cs)c.hit=hitFor(c);
+  const P=parseFloat(pauseSel.value)||0.6,an=analyze(cs,P),t0=cs[0].t0,total=cs[cs.length-1].t1-t0;
+  const hh=s.wall.toTimeString().slice(0,8),L=[];
+  const zones=new Set(cs.map(c=>zone(c.start))),spread=zones.size<=1?'tight':zones.size<=3?'moderate':'wide';
+  L.push(`[touch ${hh} · ${total.toFixed(1)}s · ${cs.length} contact${cs.length>1?'s':''} · ${an.pauses} pause${an.pauses===1?'':'s'}]`);
+  const meaning=meanEl.value.trim();if(meaning){L.push(`meaning: ${meaning}`);meanEl.value='';}
+  if(cs.length>=3){
+    const nc=an.classes.filter(c=>c.name!=='P');
+    const rh=an.steady?`steady pulse ≈ ${an.steady.toFixed(2)}s (${Math.round(60/an.steady)}/min)`:an.structured?`structured (${nc.length} note length${nc.length>1?'s':''})`:'irregular';
+    L.push(`rhythm: ${rh} · CV ${an.cv.toFixed(2)} · spread: ${spread} (${zones.size} zone${zones.size>1?'s':''})`);
+    if(nc.length){const beat=nc.map(c=>`${c.name} ≈ ${c.m.toFixed(2)}s`).join(', ');
+      const Lc=nc.find(c=>c.name==='L')||nc[0];
+      L.push(`notes: ${beat}${an.structured&&!an.steady&&Lc?` · beat ≈ ${Math.round(60/Lc.m)}/min if ${Lc.name} = 1 beat`:''}`);}
+    L.push(`pattern: ${pattern(an)}`);
+  }else L.push(`spread: ${spread} (${zones.size} zone${zones.size>1?'s':''})`);
+  const accRule=an.hm!=null?'! = accent (hit ≥1.4× median)':'! = accent (≥1.25× median)';
+  L.push(`contact: ${an.rv.length?`r ${Math.min(...an.rv).toFixed(0)}–${Math.max(...an.rv).toFixed(0)}, median ${an.rm.toFixed(0)}`:'mouse'}${an.hv.length?` · hit ${Math.min(...an.hv).toFixed(1)}–${Math.max(...an.hv).toFixed(1)}g`:' · hit: motion off'} · ${accRule}`);
+  const dr=recognise(cs);if(dr)L.push(dr);
+  // phrases: split at pauses, one summary line each
+  const groups=[[]];cs.forEach((c,i)=>{if(i&&an.labels[i]==='P')groups.push([]);groups[groups.length-1].push(c);});
+  if(groups.length>1)L.push(`phrases: ${an.phrases.join(' · ')}`);
+  groups.forEach((g,k)=>L.push(`phrase ${k+1} (${(g[0].t0-t0).toFixed(1)}–${(g[g.length-1].t1-t0).toFixed(1)}s): ${summarize(g)}`));
+  cs.forEach((c,i)=>{
+    const lab=an.labels[i];
+    if(lab==='P')L.push(`  — pause ${an.sil[i-1].toFixed(2)}s —`);
+    const sym=(lab==='P'?'x':lab)+mark(an.kind[i])+(an.acc[i]?'!':'');
+    L.push(`+${(c.t0-t0).toFixed(2).padStart(5)}  ${sym.padEnd(3)} ${describe(c).txt}`);
+  });
+  sessions.push(L.join('\n'));render();
+}
+
+function render(){
+  if(!sessions.length){logEl.innerHTML='<span class="empty">Sessions appear here. Copy and paste them into the chat.</span>';return;}
+  logEl.textContent=sessions.join('\n\n');logEl.scrollTop=logEl.scrollHeight;
+}
+
+document.getElementById('clear').onclick=()=>{sessions=[];render();statusEl.textContent='Touch the pad to start';};
+document.getElementById('copy').onclick=async e=>{
+  const b=e.currentTarget;if(!sessions.length){b.textContent='Nothing yet';setTimeout(()=>b.textContent='Copy log',1200);return;}
+  try{await navigator.clipboard.writeText(sessions.join('\n\n'));b.textContent='Copied ✓';}
+  catch(err){const r=document.createRange();r.selectNodeContents(logEl);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);b.textContent='Selected, copy it';}
+  setTimeout(()=>b.textContent='Copy log',1600);
+};
+
+// trails
+const acc=()=>getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#e0533d';
+function dot(x,y,r){ctx.fillStyle=acc();ctx.globalAlpha=.85;ctx.beginPath();ctx.arc(x,y,Math.max(6,(r||8)*.6),0,7);ctx.fill();ctx.globalAlpha=1;}
+function line(a,b,c,d,r){ctx.strokeStyle=acc();ctx.lineCap='round';ctx.lineWidth=Math.max(6,(r||8)*.9);ctx.globalAlpha=.8;ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();ctx.globalAlpha=1;}
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function fade(){const w=cv.width,h=cv.height;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='destination-out';ctx.fillStyle=`rgba(0,0,0,${reduce?.2:.045})`;ctx.fillRect(0,0,w,h);ctx.restore();requestAnimationFrame(fade);}
+fade();
+}
+</script>
+</body>
+</html>
